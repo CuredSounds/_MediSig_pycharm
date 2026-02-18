@@ -6,6 +6,7 @@ from pylsl import resolve_byprop, StreamInlet
 import matplotlib.pyplot as plt
 import os
 from datetime import datetime
+from dsp.filters import butter_bandpass_filter, moving_average
 
 # --- CONFIGURATION ---
 WINDOW_SECONDS = 10
@@ -53,6 +54,14 @@ def connect_lsl():
             st.toast("Connected to EEG Stream", icon="🧠")
         else:
             st.error("EEG Stream not found")
+
+def disconnect_lsl():
+    """Disconnects from LSL streams."""
+    st.session_state.inlet_ecg = None
+    st.session_state.inlet_resp = None
+    st.session_state.inlet_eeg = None
+    st.session_state.is_running = False
+    st.toast("Disconnected from all streams", icon="🔌")
 
 def update_buffers():
     """Pulls new samples and updates the buffers."""
@@ -119,40 +128,75 @@ def save_snapshot():
     st.toast(f"Snapshot saved: {timestamp}", icon="📸")
 
 # --- UI LAYOUT ---
+st.set_page_config(page_title="MediSig Dashboard", layout="wide")
 st.title("MediSig: Real-time Biosignal Visualizer")
 
-col1, col2 = st.columns(2)
-with col1:
-    if st.button("Connect Streams"):
+# Sidebar for controls
+with st.sidebar:
+    st.header("Controls")
+    if st.button("Connect Streams", use_container_width=True):
         connect_lsl()
+    
+    if st.button("Disconnect Streams", use_container_width=True):
+        disconnect_lsl()
 
-with col2:
-    if st.button("Capture Snapshot for ML"):
+    st.divider()
+    
+    st.session_state.is_running = st.toggle("Start Streaming", value=st.session_state.is_running)
+    
+    if st.button("Capture Snapshot for ML", use_container_width=True):
         save_snapshot()
 
-# Real-time Loop
-placeholder = st.empty()
+    st.divider()
+    st.header("DSP Options")
+    apply_filter = st.checkbox("Apply Real-time Filtering", value=True)
 
+# Main display area
 if st.session_state.inlet_ecg or st.session_state.inlet_resp or st.session_state.inlet_eeg:
-    while True:
+    placeholder = st.empty()
+    
+    while st.session_state.is_running:
         update_buffers()
         
         with placeholder.container():
-            # Create charts
-            st.subheader("Physiology (ECG + Resp)")
-            chart_physio = pd.DataFrame({
-                "ECG": st.session_state.data_ecg,
-                "Respiration": st.session_state.data_resp
-            })
-            st.line_chart(chart_physio)
+            col_a, col_b = st.columns(2)
             
-            st.subheader("Brain Activity (EEG)")
-            chart_eeg = pd.DataFrame(
-                st.session_state.data_eeg,
-                columns=['F-Left', 'F-Right', 'P-Left', 'P-Right']
-            )
-            st.line_chart(chart_eeg)
+            with col_a:
+                st.subheader("Physiology (ECG + Resp)")
+                
+                ecg_to_plot = st.session_state.data_ecg
+                resp_to_plot = st.session_state.data_resp
+                
+                if apply_filter:
+                    # Apply simple bandpass to ECG (0.5 to 40 Hz)
+                    try:
+                        ecg_to_plot = butter_bandpass_filter(st.session_state.data_ecg, 0.5, 40, SAMPLING_RATE)
+                        resp_to_plot = moving_average(st.session_state.data_resp, window_size=10)
+                    except Exception as e:
+                        st.warning(f"Filter error: {e}")
+
+                chart_physio = pd.DataFrame({
+                    "ECG": ecg_to_plot,
+                    "Respiration": resp_to_plot
+                })
+                st.line_chart(chart_physio, height=300)
             
+            with col_b:
+                st.subheader("Brain Activity (EEG)")
+                chart_eeg = pd.DataFrame(
+                    st.session_state.data_eeg,
+                    columns=['F-Left', 'F-Right', 'P-Left', 'P-Right']
+                )
+                st.line_chart(chart_eeg, height=300)
+            
+            # Control UI responsiveness
             time.sleep(0.05)
+            
+            # If user stopped the stream via toggle, we need to break the loop
+            if not st.session_state.is_running:
+                break
+    
+    if not st.session_state.is_running:
+        st.info("Streaming paused. Use the sidebar to resume.")
 else:
-    st.info("Click 'Connect Streams' to start.")
+    st.info("Click 'Connect Streams' in the sidebar to start.")

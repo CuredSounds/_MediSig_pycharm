@@ -63,6 +63,8 @@ def main():
     buffer_len = len(ecg_signal)
 
     # 3. STREAMING LOOP
+    start_time = time.perf_counter()
+    samples_pushed = 0
     try:
         while True:
             # Get current sample
@@ -71,15 +73,21 @@ def main():
             val_eeg = eeg_signal[idx]
 
             # Push to LSL network
-            outlet_ecg.push_sample([val_ecg])
-            outlet_resp.push_sample([val_resp])
-            outlet_eeg.push_sample(val_eeg)
+            # It's better to push with a precise timestamp
+            current_timestamp = start_time + (samples_pushed / SAMPLING_RATE)
+            outlet_ecg.push_sample([val_ecg], current_timestamp)
+            outlet_resp.push_sample([val_resp], current_timestamp)
+            outlet_eeg.push_sample(val_eeg, current_timestamp)
 
+            samples_pushed += 1
             # Loop index
             idx = (idx + 1) % buffer_len
 
-            # Maintain timing (simple sleep for MVP; precise timing comes later)
-            time.sleep(1.0 / SAMPLING_RATE)
+            # Maintain timing: calculate how much time to sleep to stay on schedule
+            next_sample_time = start_time + (samples_pushed / SAMPLING_RATE)
+            sleep_time = next_sample_time - time.perf_counter()
+            if sleep_time > 0:
+                time.sleep(sleep_time)
 
     except KeyboardInterrupt:
         print("\nStreaming stopped.")
